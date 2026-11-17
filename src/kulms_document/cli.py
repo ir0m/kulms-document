@@ -1,4 +1,4 @@
-"""コマンドラインインターフェース: ``kulms login | status | sites | sync | config``"""
+"""コマンドラインインターフェース: ``kulms login | import-cookies | status | sites | sync | config | extension-zip``"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
-from .api import KulmsClient, SessionExpired, Site, load_cookies, save_cookies
+from .api import KulmsClient, SessionExpired, Site, import_browser_cookies, load_cookies, save_cookies
 from .auth import browser_login, login
 from .config import Config, config_dir
 from .sync import Manifest, Stats, save_site_index, sync_site
@@ -30,6 +30,43 @@ def cmd_login(cfg: Config, args: argparse.Namespace) -> int:
         return 1
     save_cookies(cfg.cookies_path, cookies)
     print(f"ログインしました。Cookie を保存しました: {cfg.cookies_path}")
+    return 0
+
+
+def cmd_import_cookies(cfg: Config, args: argparse.Namespace) -> int:
+    """標準入力の JSON（ブラウザ拡張機能が読んだ KULMS の Cookie）でログインを取り込む。
+
+    パスキーなど、サーバー側のブラウザでは通らない認証でも、普段のブラウザでログインした
+    セッションをそのまま使える。有効なときだけ保存し、結果を JSON で出力する。
+    """
+    try:
+        cookies = import_browser_cookies(json.loads(sys.stdin.read() or "null"), cfg.domain)
+    except ValueError as e:
+        print(json.dumps({"logged_in": False, "error": str(e)}, ensure_ascii=False))
+        return 1
+    if not KulmsClient(cfg.domain, cookies, cfg.login_path).is_logged_in():
+        print(json.dumps({"logged_in": False, "error": "このブラウザの KULMS はログインしていません"}, ensure_ascii=False))
+        return 2
+    save_cookies(cfg.cookies_path, cookies)
+    print(json.dumps({"logged_in": True}))
+    return 0
+
+
+def cmd_extension_zip(cfg: Config, args: argparse.Namespace) -> int:
+    """ブラウザ拡張機能（extension/）を zip にして標準出力に書く。"""
+    import io
+    import zipfile
+
+    src = Path(__file__).resolve().parents[2] / "extension"
+    if not src.is_dir():
+        print(f"拡張機能が見つかりません: {src}", file=sys.stderr)
+        return 1
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(src.rglob("*")):
+            if f.is_file():
+                z.write(f, Path("kulms-login-extension") / f.relative_to(src))
+    sys.stdout.buffer.write(buf.getvalue())
     return 0
 
 
@@ -114,6 +151,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="ヘッドレスブラウザを標準入出力の JSON で操作する（学習管理アプリの Web UI 用）",
     )
     sp.set_defaults(func=cmd_login)
+
+    sp = sub.add_parser(
+        "import-cookies", help="ブラウザ拡張機能が読んだ KULMS の Cookie（標準入力の JSON）でログインを取り込む"
+    )
+    sp.set_defaults(func=cmd_import_cookies)
+
+    sp = sub.add_parser("extension-zip", help="ブラウザ拡張機能を zip にして標準出力に書く")
+    sp.set_defaults(func=cmd_extension_zip)
 
     sp = sub.add_parser("status", help="保存済みのログインが有効か確認する（JSON を出力）")
     sp.set_defaults(func=cmd_status)

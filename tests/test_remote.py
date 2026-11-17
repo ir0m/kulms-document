@@ -17,7 +17,12 @@ LOGIN_HTML = """<!doctype html><html><body>
   <table><tr><th>ECS-ID</th><td><input name="username" id="u"></td></tr>
   <tr><th>パスワード</th><td><input type="password" name="password" id="p"></td></tr></table>
   <button type="submit">ログイン</button>
+  <button type="button" id="pk" onclick="navigator.credentials.get({publicKey:{challenge:new Uint8Array(32),timeout:1000}}).catch(()=>{})">パスキーを使う</button>
 </form>
+<script>
+  // 入力欄の自動補完としてのパスキー要求（数えない）
+  if (window.PublicKeyCredential) navigator.credentials.get({mediation:'conditional', publicKey:{challenge:new Uint8Array(32)}}).catch(()=>{});
+</script>
 <form id="step2" style="display:none" onsubmit="event.preventDefault();
   if (otp.value==='123456') { document.cookie='JSESSIONID=ok; path=/'; location.href='/portal'; }">
   <label for="otp">ワンタイムパスワード</label><input name="otp" id="otp">
@@ -150,5 +155,20 @@ def test_remote_cancel(fake_kulms: Path):
         assert r.next()["event"] == "error"
         assert r.proc.wait(timeout=30) == 1
         assert not (fake_kulms / "cookies.json").exists()
+    finally:
+        r.proc.kill()
+
+
+def test_remote_detects_passkey(fake_kulms: Path):
+    r = Remote(fake_kulms)
+    try:
+        page = r.next("page")
+        assert page["passkey"] is False  # 自動補完としての要求は数えない
+        r.send({"cmd": "submit", "rev": page["rev"], "values": {}, "click": by_label(page, "パスキー")["id"]})
+        page = r.next("page")
+        while not page["passkey"]:
+            page = r.next("page")
+        assert page["passkey"] is True
+        r.send({"cmd": "cancel"})
     finally:
         r.proc.kill()

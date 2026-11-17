@@ -206,6 +206,29 @@ def save_cookies(path: Path, cookies: list[dict]) -> None:
     os.replace(tmp, path)
 
 
+def import_browser_cookies(raw: object, domain: str) -> list[dict]:
+    """ブラウザ拡張機能から受け取った Cookie を検査し、KULMS のドメインのものだけを保存形式にする。"""
+    if isinstance(raw, dict):
+        raw = raw.get("cookies")
+    if not isinstance(raw, list):
+        raise ValueError("Cookie の一覧ではありません")
+    host = urlparse(domain).hostname or ""
+    result = []
+    for c in raw:
+        if not isinstance(c, dict):
+            continue
+        name, value = c.get("name"), c.get("value")
+        cdomain = str(c.get("domain") or host)
+        if not isinstance(name, str) or not isinstance(value, str) or not name:
+            continue
+        if cdomain.lstrip(".") != host and not host.endswith("." + cdomain.lstrip(".")):
+            continue  # KULMS 以外のサイトの Cookie は受け取らない
+        result.append({"name": name, "value": value, "domain": cdomain, "path": str(c.get("path") or "/")})
+    if not result:
+        raise ValueError("KULMS の Cookie がありません。ブラウザで KULMS にログインしてから送ってください")
+    return result
+
+
 class KulmsClient:
     def __init__(self, domain: str, cookies: Iterable[dict], login_path: str = "/portal/login"):
         self.domain = domain.rstrip("/")

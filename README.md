@@ -49,6 +49,7 @@ uv run playwright install chromium   # ログイン用ブラウザ（システ�
 ```bash
 uv run kulms login            # ブラウザが開くのでログイン（初回のみ／セッション切れ時）
 uv run kulms status           # 保存済みのログインが有効か（{"logged_in": true/false}）
+uv run kulms import-cookies < cookies.json   # ブラウザの KULMS の Cookie を取り込む（通常は拡張機能が使う）
 uv run kulms sites            # 受講サイト一覧（ID とタイトル）
 uv run kulms sync             # 全サイトの資料を ~/授業資料 に同期
 uv run kulms sync -s 線形代数  # タイトル部分一致 or サイトID で絞り込み（複数指定可）
@@ -95,3 +96,15 @@ uv run pytest
 
 - 授業資料の著作権は各教員等に帰属します。保存した資料は個人の学習目的の範囲で利用し、再配布しないでください。
 - `cookies.json` はログインセッションそのものです。他人と共有しないでください。
+
+## パスキーでのログイン（ブラウザ拡張機能）
+
+パスキーは、ログインしているブラウザと手元の端末（指紋・Face ID など）の間で行う認証です。そのため `kulms login --remote`（サーバー側のブラウザ）では使えません。
+代わりに、普段のブラウザで KULMS にログインし、そのセッションを拡張機能「KULMS ログイン送信」（`extension/`）で学習管理アプリに送ります。
+
+1. `extension/` を読み込む（Chrome・Edge：拡張機能の管理画面でデベロッパーモードを有効にして「パッケージ化されていない拡張機能を読み込む」。Firefox：about:debugging の「一時的なアドオンを読み込む」で `manifest.json` を選択。学習管理アプリの「パスキーでログインする場合」から zip でもダウンロードできる）
+2. そのブラウザで KULMS にパスキーでログインする
+3. 拡張機能のボタン → 学習管理アプリの URL を確認 →「ログインを学習管理に送る」
+
+拡張機能が読むのは `lms.gakusei.kyoto-u.ac.jp` の Cookie だけで、送り先は指定したアプリだけです。受け取った側では `kulms import-cookies` が KULMS のドメインの Cookie だけを残し、実際にログインできるか確かめてから保存します。
+送ったセッションはブラウザと共有されるので、ブラウザで KULMS からログアウトすると同期もできなくなります。その場合はもう一度送ってください。Firefox の一時的なアドオンは、ブラウザを再起動すると外れます。

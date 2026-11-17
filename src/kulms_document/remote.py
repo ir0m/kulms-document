@@ -32,6 +32,28 @@ from .auth import _logged_in_url
 from .config import Config
 
 VIEWPORT = {"width": 900, "height": 900}
+
+# パスキー（WebAuthn）はサーバー側のブラウザでは使えない（認証器は利用者の手元にある）。
+# 要求されたことを記録し、Web UI でブラウザ拡張機能を使うよう案内する。
+# 入力欄の自動補完としての要求（mediation: "conditional"）は数えない。
+WEBAUTHN_WATCH_JS = r"""
+(() => {
+  const c = navigator.credentials;
+  if (!c) return;
+  for (const name of ['get', 'create']) {
+    const orig = c[name] && c[name].bind(c);
+    if (!orig) continue;
+    c[name] = (opts) => {
+      if (opts && opts.publicKey && opts.mediation !== 'conditional') {
+        try { sessionStorage.setItem('__kulmsPasskey', '1'); } catch (e) {}
+        window.__kulmsPasskey = true;
+      }
+      return orig(opts);
+    };
+  }
+})();
+"""
+PASSKEY_JS = "() => { try { return !!window.__kulmsPasskey || sessionStorage.getItem('__kulmsPasskey') === '1'; } catch (e) { return !!window.__kulmsPasskey; } }"
 IDLE_CHECK_SEC = 2.0
 
 # 表示中の入力欄・ボタンに data-kulms-field="f0, f1, ..." を振り、種類とラベルを返す
@@ -127,6 +149,7 @@ def _session(cfg: Config, ctx, cmds: "queue.Queue[dict]", timeout_sec: float, Pl
             ctx.clear_cookies(name=name)
         except (PlaywrightError, TypeError):
             pass
+    ctx.add_init_script(WEBAUTHN_WATCH_JS)
     page = ctx.pages[0] if ctx.pages else ctx.new_page()
     state = {"rev": 0, "sig": None}
 
@@ -137,12 +160,18 @@ def _session(cfg: Config, ctx, cmds: "queue.Queue[dict]", timeout_sec: float, Pl
             except PlaywrightError:
                 pass
 
+    def passkey_requested() -> bool:
+        try:
+            return bool(page.evaluate(PASSKEY_JS))
+        except PlaywrightError:
+            return False
+
     def snapshot() -> None:
         try:
             fields = page.evaluate(EXTRACT_JS)
         except PlaywrightError:
             return  # 遷移中
-        sig = json.dumps([page.url, [(f["id"], f["kind"], f["label"]) for f in fields]])
+        sig = json.dumps([page.url, [(f["id"], f["kind"], f["label"]) for f in fields], passkey_requested()])
         shot = page.screenshot(type="jpeg", quality=60)
         if sig != state["sig"]:  # 入力欄が変わったときだけ rev を進める（画面の文字だけの変化では進めない）
             state["rev"] += 1
@@ -156,6 +185,7 @@ def _session(cfg: Config, ctx, cmds: "queue.Queue[dict]", timeout_sec: float, Pl
                 "fields": fields,
                 "screenshot": "data:image/jpeg;base64," + base64.b64encode(shot).decode(),
                 "viewport": page.viewport_size,
+                "passkey": passkey_requested(),
             }
         )
 
@@ -199,7 +229,7 @@ def _session(cfg: Config, ctx, cmds: "queue.Queue[dict]", timeout_sec: float, Pl
                     fields = page.evaluate(EXTRACT_JS)
                 except PlaywrightError:
                     continue
-                sig = json.dumps([page.url, [(f["id"], f["kind"], f["label"]) for f in fields]])
+                sig = json.dumps([page.url, [(f["id"], f["kind"], f["label"]) for f in fields], passkey_requested()])
                 if sig != prev and not logged_in():
                     snapshot()
             continue
