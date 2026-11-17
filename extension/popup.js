@@ -6,6 +6,15 @@ const DEFAULT_APP = 'http://localhost:4173';
 const $ = (s) => document.querySelector(s);
 const say = (t) => { $('#status').textContent = t; };
 
+// Firefox で First-Party Isolation を有効にしていても KULMS の Cookie を読めるようにする（Chrome はこの指定を受け付けない）
+async function kulmsCookies() {
+  try {
+    return await chrome.cookies.getAll({ url: KULMS + '/portal', firstPartyDomain: null });
+  } catch {
+    return await chrome.cookies.getAll({ url: KULMS + '/portal' });
+  }
+}
+
 chrome.storage.local.get('app').then(({ app }) => { $('#app').value = app || DEFAULT_APP; });
 
 $('#open').addEventListener('click', () => chrome.tabs.create({ url: KULMS + '/portal/login' }));
@@ -18,12 +27,14 @@ $('#send').addEventListener('click', () => {
     say('学習管理アプリの URL が正しくありません。');
     return;
   }
-  // 権限の確認はクリックの直後に行う（ブラウザがユーザー操作の中でしか許可を出さないため）
+  // 権限の確認はクリックの直後に行う（ブラウザがユーザー操作の中でしか許可を出さないため）。
+  // Firefox は確認画面を出すとこの小窓を閉じるので、許可したらもう一度押してもらう。
+  say('権限を確認しています。許可を求められたら許可し、小窓が閉じたらもう一度押してください。');
   chrome.permissions.request({ origins: [KULMS + '/*', app + '/*'] }).then(async (granted) => {
     if (!granted) { say('権限が許可されませんでした。'); return; }
     await chrome.storage.local.set({ app });
     say('送信しています…');
-    const cookies = (await chrome.cookies.getAll({ url: KULMS + '/portal' }))
+    const cookies = (await kulmsCookies())
       .map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path }));
     if (!cookies.length) { say('KULMS の Cookie がありません。先に KULMS にログインしてください。'); return; }
     try {

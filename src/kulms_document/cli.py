@@ -53,7 +53,12 @@ def cmd_import_cookies(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def cmd_extension_zip(cfg: Config, args: argparse.Namespace) -> int:
-    """ブラウザ拡張機能（extension/）を zip にして標準出力に書く。"""
+    """ブラウザ拡張機能（extension/）を zip にする。
+
+    既定は展開して Chrome・Edge に読み込む用（フォルダごと格納）。``--firefox`` は Firefox 用で、
+    manifest.json を zip の最上位に置く（about:debugging でそのまま読み込め、AMO の署名にも出せる形）。
+    ``-o`` が無ければ標準出力に書く。
+    """
     import io
     import zipfile
 
@@ -65,8 +70,15 @@ def cmd_extension_zip(cfg: Config, args: argparse.Namespace) -> int:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(src.rglob("*")):
             if f.is_file():
-                z.write(f, Path("kulms-login-extension") / f.relative_to(src))
-    sys.stdout.buffer.write(buf.getvalue())
+                rel = f.relative_to(src)
+                z.write(f, (rel if args.firefox else Path("kulms-login-extension") / rel).as_posix())
+    if args.output:
+        out = Path(args.output).expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(buf.getvalue())
+        print(f"作成しました: {out}", file=sys.stderr)
+    else:
+        sys.stdout.buffer.write(buf.getvalue())
     return 0
 
 
@@ -157,7 +169,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(func=cmd_import_cookies)
 
-    sp = sub.add_parser("extension-zip", help="ブラウザ拡張機能を zip にして標準出力に書く")
+    sp = sub.add_parser("extension-zip", help="ブラウザ拡張機能を zip にする（既定は標準出力）")
+    sp.add_argument("--firefox", action="store_true", help="Firefox 用（manifest.json を zip の最上位に置く）")
+    sp.add_argument("-o", "--output", help="書き出す zip のパス")
     sp.set_defaults(func=cmd_extension_zip)
 
     sp = sub.add_parser("status", help="保存済みのログインが有効か確認する（JSON を出力）")

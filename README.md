@@ -102,9 +102,15 @@ uv run pytest
 パスキーは、ログインしているブラウザと手元の端末（指紋・Face ID など）の間で行う認証です。そのため `kulms login --remote`（サーバー側のブラウザ）では使えません。
 代わりに、普段のブラウザで KULMS にログインし、そのセッションを拡張機能「KULMS ログイン送信」（`extension/`）で学習管理アプリに送ります。
 
-1. `extension/` を読み込む（Chrome・Edge：拡張機能の管理画面でデベロッパーモードを有効にして「パッケージ化されていない拡張機能を読み込む」。Firefox：about:debugging の「一時的なアドオンを読み込む」で `manifest.json` を選択。学習管理アプリの「パスキーでログインする場合」から zip でもダウンロードできる）
+1. 拡張機能を読み込む
+   - Chrome・Edge：拡張機能の管理画面でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」で `extension/` を選ぶ
+   - Firefox（140 以降）：Firefox 用 zip を作り（`uv run kulms extension-zip --firefox -o dist/kulms-login-firefox.zip`）、about:debugging の「この Firefox」→「一時的なアドオンを読み込む」で zip のまま選ぶ
+   - どちらの zip も、学習管理アプリの「パスキーでログインする場合」からダウンロードできる
 2. そのブラウザで KULMS にパスキーでログインする
 3. 拡張機能のボタン → 学習管理アプリの URL を確認 →「ログインを学習管理に送る」
 
 拡張機能が読むのは `lms.gakusei.kyoto-u.ac.jp` の Cookie だけで、送り先は指定したアプリだけです。受け取った側では `kulms import-cookies` が KULMS のドメインの Cookie だけを残し、実際にログインできるか確かめてから保存します。
-送ったセッションはブラウザと共有されるので、ブラウザで KULMS からログアウトすると同期もできなくなります。その場合はもう一度送ってください。Firefox の一時的なアドオンは、ブラウザを再起動すると外れます。
+Firefox の「一時的なアドオン」はブラウザを再起動すると外れます。通常版の Firefox に常に入れておくには、Mozilla の署名が必要です（addons.mozilla.org の開発者アカウントで、一般公開しない「unlisted」として `web-ext sign` で署名する）。Firefox Developer Edition・Nightly なら、about:config で `xpinstall.signatures.required` を false にすると署名なしで入れられます。
+Firefox 用 zip は Mozilla の検査ツール `web-ext lint` で、エラー・警告とも 0 件です。
+
+送ったセッションはブラウザと共有されるので、ブラウザで KULMS からログアウトすると同期もできなくなります。その場合はもう一度送ってください。
