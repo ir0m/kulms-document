@@ -1,4 +1,4 @@
-"""コマンドラインインターフェース: ``kulms login | sites | sync | config``"""
+"""コマンドラインインターフェース: ``kulms login | status | sites | sync | config``"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
-from .api import KulmsClient, SessionExpired, Site, save_cookies
+from .api import KulmsClient, SessionExpired, Site, load_cookies, save_cookies
 from .auth import browser_login, login
 from .config import Config, config_dir
 from .sync import Manifest, Stats, save_site_index, sync_site
@@ -20,6 +20,10 @@ def _match(site: Site, patterns: list[str]) -> bool:
 
 
 def cmd_login(cfg: Config, args: argparse.Namespace) -> int:
+    if args.remote:
+        from .remote import run_remote
+
+        return run_remote(cfg, timeout_sec=args.timeout)
     cookies = browser_login(cfg, headless=False, timeout_sec=args.timeout)
     if not KulmsClient(cfg.domain, cookies, cfg.login_path).is_logged_in():
         print("ログインを確認できませんでした。", file=sys.stderr)
@@ -27,6 +31,13 @@ def cmd_login(cfg: Config, args: argparse.Namespace) -> int:
     save_cookies(cfg.cookies_path, cookies)
     print(f"ログインしました。Cookie を保存しました: {cfg.cookies_path}")
     return 0
+
+
+def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
+    """保存済み Cookie でログインできているかを JSON で表示する（ブラウザは開かない）。"""
+    ok = KulmsClient(cfg.domain, load_cookies(cfg.cookies_path), cfg.login_path).is_logged_in()
+    print(json.dumps({"logged_in": ok}))
+    return 0 if ok else 2
 
 
 def cmd_sites(cfg: Config, args: argparse.Namespace) -> int:
@@ -97,7 +108,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("login", help="ブラウザを開いて KULMS にログインし、Cookie を保存する")
     sp.add_argument("--timeout", type=float, default=600, help="ログイン待ちの秒数 (既定: 600)")
+    sp.add_argument(
+        "--remote",
+        action="store_true",
+        help="ヘッドレスブラウザを標準入出力の JSON で操作する（院試対策アプリの Web UI 用）",
+    )
     sp.set_defaults(func=cmd_login)
+
+    sp = sub.add_parser("status", help="保存済みのログインが有効か確認する（JSON を出力）")
+    sp.set_defaults(func=cmd_status)
 
     for name, func, help_ in [
         ("sites", cmd_sites, "受講しているサイト（授業）の一覧を表示する"),
