@@ -55,6 +55,29 @@ def site_dirname(site: Site) -> str:
     return sanitize(site.title)
 
 
+def save_site_index(root: Path, sites: list[Site]) -> Path:
+    """``<保存先>/.kulms/sites.json`` にサイト ID・タイトル・フォルダ名を記録する。
+
+    閲覧アプリなど外部のツールが、フォルダ名からではなく正確なタイトルで授業を扱えるようにする。
+    以前に同期したサイトの記録は残す（今回の対象外でもフォルダは残っているため）。
+    """
+    path = root / ".kulms" / "sites.json"
+    index: dict[str, dict] = {}
+    if path.exists():
+        for s in json.loads(path.read_text(encoding="utf-8")).get("sites", []):
+            index[s["id"]] = s
+    for s in sites:
+        index[s.id] = {"id": s.id, "title": s.title, "dir": site_dirname(s)}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps({"version": 1, "sites": list(index.values())}, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+    return path
+
+
 def _link_html(url: str) -> str:
     u = html.escape(url, quote=True)
     return (

@@ -12,7 +12,7 @@ from . import __version__
 from .api import KulmsClient, SessionExpired, Site, save_cookies
 from .auth import browser_login, login
 from .config import Config, config_dir
-from .sync import Manifest, Stats, sync_site
+from .sync import Manifest, Stats, save_site_index, sync_site
 
 
 def _match(site: Site, patterns: list[str]) -> bool:
@@ -53,6 +53,8 @@ def cmd_sync(cfg: Config, args: argparse.Namespace) -> int:
     manifest = Manifest(root)
     total = Stats()
     print(f"保存先: {root}" + ("  [dry-run]" if args.dry_run else ""))
+    if not args.dry_run:
+        save_site_index(root, sites)
     for site in sites:
         print(f"[{site.title}]")
         try:

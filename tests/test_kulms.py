@@ -141,6 +141,20 @@ def test_sync_incremental_and_update(tmp_path: Path):
     assert "線形代数/a.pdf" in Manifest(tmp_path).files
 
 
+def test_site_index_merges(tmp_path: Path):
+    import json
+
+    from kulms_document.sync import save_site_index
+
+    save_site_index(tmp_path, [Site("a", "[2026前期月1]A: 演習"), Site("b", "B")])
+    save_site_index(tmp_path, [Site("a", "[2026前期月1]A改")])
+    data = json.loads((tmp_path / ".kulms" / "sites.json").read_text(encoding="utf-8"))
+    assert data["sites"] == [
+        {"id": "a", "title": "[2026前期月1]A改", "dir": "[2026前期月1]A改"},
+        {"id": "b", "title": "B", "dir": "B"},
+    ]
+
+
 def test_sync_dry_run_writes_nothing(tmp_path: Path):
     client = FakeClient([_entry(1000.0)], {"u": b"v1"})
     st = sync_site(client, Site(SID, "x"), tmp_path, Manifest(tmp_path), dry_run=True, log=lambda *_: None)
