@@ -58,15 +58,14 @@ def test_import_cookies_cli(fake_kulms: Path):  # noqa: F811
     assert saved == [{"name": "JSESSIONID", "value": "ok", "domain": host, "path": "/"}]
 
 
-@pytest.mark.parametrize("firefox,prefix", [(False, "kulms-login-extension/"), (True, "")])
-def test_extension_zip_layout(tmp_path: Path, firefox, prefix):
+def test_extension_zip_layout(tmp_path: Path):
     import zipfile
 
     out = tmp_path / "ext.zip"
-    args = [sys.executable, "-m", "kulms_document.cli", "extension-zip", "-o", str(out)] + (["--firefox"] if firefox else [])
+    args = [sys.executable, "-m", "kulms_document.cli", "extension-zip", "-o", str(out)]
     assert subprocess.run(args, capture_output=True, timeout=60).returncode == 0
-    names = set(zipfile.ZipFile(out).namelist())
-    # Firefox は manifest.json が zip の最上位に無いと読み込めない
-    assert {prefix + n for n in ("manifest.json", "popup.html", "popup.js")} == names
-    manifest = json.loads(zipfile.ZipFile(out).read(prefix + "manifest.json"))
-    assert manifest["browser_specific_settings"]["gecko"]["id"]
+    z = zipfile.ZipFile(out)
+    # Firefox（addons.mozilla.org・about:debugging）は manifest.json が zip の最上位に無いと
+    # 「manifest.json was not found」になる
+    assert set(z.namelist()) == {"manifest.json", "popup.html", "popup.js"}
+    assert json.loads(z.read("manifest.json"))["browser_specific_settings"]["gecko"]["id"]

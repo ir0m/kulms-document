@@ -55,8 +55,8 @@ def cmd_import_cookies(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_extension_zip(cfg: Config, args: argparse.Namespace) -> int:
     """ブラウザ拡張機能（extension/）を zip にする。
 
-    既定は展開して Chrome・Edge に読み込む用（フォルダごと格納）。``--firefox`` は Firefox 用で、
-    manifest.json を zip の最上位に置く（about:debugging でそのまま読み込め、AMO の署名にも出せる形）。
+    manifest.json を zip の最上位に置く。Firefox（about:debugging・addons.mozilla.org）はこの形でないと
+    読み込めず、Chrome・Edge 用に展開しても Mac・Windows とも自動でフォルダが作られるので、1 種類で両方に使える。
     ``-o`` が無ければ標準出力に書く。
     """
     import io
@@ -71,7 +71,7 @@ def cmd_extension_zip(cfg: Config, args: argparse.Namespace) -> int:
         for f in sorted(src.rglob("*")):
             if f.is_file():
                 rel = f.relative_to(src)
-                z.write(f, (rel if args.firefox else Path("kulms-login-extension") / rel).as_posix())
+                z.write(f, rel.as_posix())
     if args.output:
         out = Path(args.output).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -170,7 +170,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_import_cookies)
 
     sp = sub.add_parser("extension-zip", help="ブラウザ拡張機能を zip にする（既定は標準出力）")
-    sp.add_argument("--firefox", action="store_true", help="Firefox 用（manifest.json を zip の最上位に置く）")
     sp.add_argument("-o", "--output", help="書き出す zip のパス")
     sp.set_defaults(func=cmd_extension_zip)
 
