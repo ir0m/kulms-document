@@ -1,0 +1,89 @@
+# kulms-document
+
+KULMS（京都大学 学習支援サービス / Sakai）の「授業資料（リソース）」をローカルに保存・差分同期するコマンドラインツールです。
+[lambda-haru/KULMS.Local](https://github.com/lambda-haru/KULMS.Local) の仕組み（ブラウザでSSOログイン → Cookie を使って Sakai の `/direct` API から資料を取得）を参考に、Python で CLI として実装しています。
+
+## 仕組み
+
+1. **ログイン** — Playwright でブラウザを開き、ユーザー自身が SSO（多要素認証を含む）でログインします。ツールは ID/パスワードを扱わず、ログイン後の Cookie だけを `~/.config/kulms-document/cookies.json`（権限 600）に保存します。
+   ブラウザのプロファイルも保存するので、SSO のセッションが残っていれば次回以降はヘッドレスで自動ログインします。
+2. **サイト一覧** — `GET /direct/site.xml?_limit=50&_start=N` を順に取得。
+3. **資料一覧** — `GET /direct/content/site/{siteId}.xml` を取得し、フォルダ/ファイル名は表示タイトルを使ってローカルのパスに対応させます。
+4. **ダウンロード** — `/access/content/group/...` から取得し、ファイルの更新日時を KULMS 側の更新日時に合わせます。
+   リンク（`text/url`）は、開くとリンク先に飛ぶ `.html` として保存します。
+
+保存先の構成:
+
+```
+~/授業資料/
+├── .kulms/manifest.json        # 同期状態（消すと次回は更新日時で再判定）
+├── [2026前期月1]線形代数学A/
+│   ├── 講義資料/
+│   │   └── 第1回.pdf
+│   └── 参考サイト.html
+└── ...
+```
+
+### 同期のルール
+
+| 状況 | 動作 |
+| --- | --- |
+| ローカルに無い | ダウンロード |
+| KULMS 側が更新されていない | スキップ |
+| KULMS 側が更新され、ローカルは未編集 | 上書き |
+| KULMS 側が更新され、ローカルで編集済み（PDF に書き込んだ等） | 編集版を `名前.local-日時.pdf` に退避してから上書き |
+| KULMS 側で削除された | ローカルには残す |
+
+## セットアップ
+
+[uv](https://docs.astral.sh/uv/) を使います。
+
+```bash
+uv sync
+uv run playwright install chromium   # ログイン用ブラウザ（システムの Chrome を使う場合は不要。下記設定参照）
+```
+
+## 使い方
+
+```bash
+uv run kulms login            # ブラウザが開くのでログイン（初回のみ／セッション切れ時）
+uv run kulms sites            # 受講サイト一覧（ID とタイトル）
+uv run kulms sync             # 全サイトの資料を ~/授業資料 に同期
+uv run kulms sync -s 線形代数  # タイトル部分一致 or サイトID で絞り込み（複数指定可）
+uv run kulms sync -n          # dry-run: 何がダウンロードされるかだけ表示
+uv run kulms sync -d ./out    # 保存先を指定
+```
+
+`sync` / `sites` はセッションが切れていると自動で再ログインを試み、必要ならブラウザを開きます。
+cron などで定期実行する場合は `--no-interactive` を付けると、ブラウザを開かず終了コード 2 で終わります。
+
+```cron
+0 * * * * cd /path/to/kulms-document && uv run kulms sync --no-interactive >> ~/kulms-sync.log 2>&1
+```
+
+終了コード: `0` 成功 / `1` 一部失敗 / `2` 要ログイン
+
+## 設定
+
+`uv run kulms config --init` で `~/.config/kulms-document/config.json` が作成されます（無くても既定値で動きます）。
+
+| キー | 既定値 | 説明 |
+| --- | --- | --- |
+| `output_dir` | `~/授業資料` | 保存先 |
+| `exclude_sites` | `[]` | 同期しないサイト（ID またはタイトルの部分一致） |
+| `user_id` | `""` | ログイン画面に自動入力する ECS-ID / SPS-ID |
+| `browser_channel` | `""` | `"chrome"` でシステムの Google Chrome を使う |
+| `domain` | `https://lms.gakusei.kyoto-u.ac.jp` | KULMS の URL |
+
+設定ディレクトリは環境変数 `KULMS_CONFIG_DIR` で変更できます。
+
+## 開発
+
+```bash
+uv run pytest
+```
+
+## 注意
+
+- 授業資料の著作権は各教員等に帰属します。保存した資料は個人の学習目的の範囲で利用し、再配布しないでください。
+- `cookies.json` はログインセッションそのものです。他人と共有しないでください。

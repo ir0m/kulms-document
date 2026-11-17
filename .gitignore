@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# 認証情報・ダウンロード物を誤ってコミットしない
+cookies.json
+browser-profile/
+授業資料/

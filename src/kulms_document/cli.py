@@ -1,0 +1,138 @@
+"""コマンドラインインターフェース: ``kulms login | sites | sync | config``"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+from . import __version__
+from .api import KulmsClient, SessionExpired, Site, save_cookies
+from .auth import browser_login, login
+from .config import Config, config_dir
+from .sync import Manifest, Stats, sync_site
+
+
+def _match(site: Site, patterns: list[str]) -> bool:
+    return any(p == site.id or p.lower() in site.title.lower() for p in patterns)
+
+
+def cmd_login(cfg: Config, args: argparse.Namespace) -> int:
+    cookies = browser_login(cfg, headless=False, timeout_sec=args.timeout)
+    if not KulmsClient(cfg.domain, cookies, cfg.login_path).is_logged_in():
+        print("ログインを確認できませんでした。", file=sys.stderr)
+        return 1
+    save_cookies(cfg.cookies_path, cookies)
+    print(f"ログインしました。Cookie を保存しました: {cfg.cookies_path}")
+    return 0
+
+
+def cmd_sites(cfg: Config, args: argparse.Namespace) -> int:
+    client = login(cfg, interactive=not args.no_interactive)
+    for s in client.sites():
+        mark = " (除外)" if _match(s, cfg.exclude_sites) else ""
+        print(f"{s.id}\t{s.title}{mark}")
+    return 0
+
+
+def cmd_sync(cfg: Config, args: argparse.Namespace) -> int:
+    root = Path(args.dest).expanduser() if args.dest else cfg.output_path
+    client = login(cfg, interactive=not args.no_interactive)
+
+    sites = client.sites()
+    if args.site:
+        sites = [s for s in sites if _match(s, args.site)]
+    else:
+        sites = [s for s in sites if not _match(s, cfg.exclude_sites)]
+    if not sites:
+        print("同期対象のサイトがありません。", file=sys.stderr)
+        return 1
+
+    manifest = Manifest(root)
+    total = Stats()
+    print(f"保存先: {root}" + ("  [dry-run]" if args.dry_run else ""))
+    for site in sites:
+        print(f"[{site.title}]")
+        try:
+            st = sync_site(client, site, root, manifest, dry_run=args.dry_run)
+        except SessionExpired:
+            raise
+        except Exception as e:
+            print(f"  ! サイトの取得に失敗しました: {e}", file=sys.stderr)
+            total.failed.append((site.title, str(e)))
+            continue
+        finally:
+            if not args.dry_run:
+                manifest.save()
+        total.downloaded += st.downloaded
+        total.updated += st.updated
+        total.skipped += st.skipped
+        total.failed += st.failed
+
+    print(
+        f"\n新規 {len(total.downloaded)} / 更新 {len(total.updated)} / "
+        f"変更なし {total.skipped} / 失敗 {len(total.failed)}"
+    )
+    return 1 if total.failed else 0
+
+
+def cmd_config(cfg: Config, args: argparse.Namespace) -> int:
+    if args.init:
+        path = cfg.save()
+        print(f"設定ファイルを作成しました: {path}")
+    else:
+        print(f"# {config_dir() / 'config.json'}")
+        print(json.dumps(asdict(cfg), ensure_ascii=False, indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="kulms", description="KULMS の授業資料をローカルに保存します")
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sp = sub.add_parser("login", help="ブラウザを開いて KULMS にログインし、Cookie を保存する")
+    sp.add_argument("--timeout", type=float, default=600, help="ログイン待ちの秒数 (既定: 600)")
+    sp.set_defaults(func=cmd_login)
+
+    for name, func, help_ in [
+        ("sites", cmd_sites, "受講しているサイト（授業）の一覧を表示する"),
+        ("sync", cmd_sync, "授業資料をダウンロード・差分同期する"),
+    ]:
+        sp = sub.add_parser(name, help=help_)
+        sp.add_argument(
+            "--no-interactive",
+            action="store_true",
+            help="ログインが必要でもブラウザ画面を開かずに失敗する（cron 向け）",
+        )
+        sp.set_defaults(func=func)
+        if name == "sync":
+            sp.add_argument(
+                "-s", "--site", action="append",
+                help="対象サイト（ID またはタイトルの部分一致）。複数指定可。省略時は全サイト",
+            )
+            sp.add_argument("-d", "--dest", help="保存先ディレクトリ（設定の output_dir を上書き）")
+            sp.add_argument("-n", "--dry-run", action="store_true", help="ダウンロードせず予定だけ表示")
+
+    sp = sub.add_parser("config", help="設定を表示する")
+    sp.add_argument("--init", action="store_true", help="既定値で設定ファイルを作成する")
+    sp.set_defaults(func=cmd_config)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    cfg = Config.load()
+    try:
+        return args.func(cfg, args)
+    except SessionExpired as e:
+        print(f"エラー: {e}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
