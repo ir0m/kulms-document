@@ -111,7 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--remote",
         action="store_true",
-        help="ヘッドレスブラウザを標準入出力の JSON で操作する（院試対策アプリの Web UI 用）",
+        help="ヘッドレスブラウザを標準入出力の JSON で操作する（学習管理アプリの Web UI 用）",
     )
     sp.set_defaults(func=cmd_login)
 
