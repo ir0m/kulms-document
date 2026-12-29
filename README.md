@@ -1,107 +1,106 @@
 # KULMS (`kulms-document`)
 
-KULMS（京都大学 学習支援サービス / Sakai）の「授業資料（リソース）」をローカルへ保存・差分同期するコマンドラインツールと、パスキー環境向けブラウザ拡張機能です。
-[lambda-haru/KULMS.Local](https://github.com/lambda-haru/KULMS.Local) の仕組み（ブラウザで SSO ログイン → Cookie で Sakai の `/direct` API から資料取得）を参考に Python で実装しています。
+KULMS（京都大学 学習支援サービス / Sakai）の「授業資料（リソース）」をローカルへ保存・差分同期するコマンドラインツールと、パスキー環境向けブラウザ拡張機能です。[lambda-haru/KULMS.Local](https://github.com/lambda-haru/KULMS.Local) の仕組みを参考に Python で実装しています。
 
-## 仕組み
+## 画面
 
-1. **ログイン**: Playwright でブラウザを開き、ユーザー自身が SSO（多要素認証を含む）でログインします。ツールは ID/パスワードを保存せず、ログイン後の Cookie のみを `~/.config/kulms-document/cookies.json`（権限 `600`）に保存します。ブラウザプロファイルも保持するため、SSO セッションが残っていれば次回以降はヘッドレスで自動ログインします。
-2. **サイト一覧**: `GET /direct/site.xml?_limit=50&_start=N` を順に取得します。
-3. **資料一覧**: `GET /direct/content/site/{siteId}.xml` を取得し、表示タイトルからローカルのフォルダ／ファイルパスへ対応させます。
-4. **ダウンロード**: `/access/content/group/...` から取得し、更新日時を KULMS 側へ合わせます。URL リンク（`text/url`）は開くと遷移する `.html` として保存します。
+| パスキーログイン送信 ブラウザ拡張機能（ライト / ダーク・墨テーマ） |
+|---|
+| <img src="docs/images/popup.png" width="600" alt="KULMS ログイン送信 拡張機能ポップアップ（ライト・ダーク）"> |
 
-保存先の構成:
+## クイックスタート
 
-```text
-~/授業資料/
-├── .kulms/manifest.json        # 同期状態（消すと次回は更新日時で再判定）
-├── .kulms/sites.json           # サイト ID・名前・フォルダ名の対応（Study が開講期・時間割順の判定に使用）
-├── [2026前期月1]線形代数学A/
-│   ├── 講義資料/
-│   │   └── 第1回.pdf
-│   └── 参考サイト.html
-└── ...
-```
+Python 3.12 以降と [uv](https://docs.astral.sh/uv/) が必要です。
 
-### 同期ルール
+**1. 入れる**
 
-| 状況 | 動作 |
-|---|---|
-| ローカルに無い | ダウンロード |
-| KULMS 側が更新されていない | スキップ |
-| KULMS 側が更新され、ローカルは未編集 | 上書き |
-| KULMS 側が更新され、ローカルで編集済み（PDF への書き込み等） | 編集版を `名前.local-日時.pdf` へ退避してから上書き |
-| KULMS 側で削除された | ローカルには残す |
-
-## セットアップ
-
-[uv](https://docs.astral.sh/uv/) を使います。
-
-```bash
+```sh
+git clone https://github.com/ir0m/kulms-document.git ~/dev/core/kulms-document
+cd ~/dev/core/kulms-document
 uv sync
-uv run playwright install chromium   # ログイン用ブラウザ（システムの Chrome を使う場合は不要）
+uv run playwright install chromium   # システムの Chrome を使う場合は不要
 ```
 
-## 使い方
+**2. 設定を初期化する（任意）**
 
-```bash
-uv run kulms login                           # ブラウザでログイン（初回・セッション切れ時）
-uv run kulms status                          # 保存済みログインの有効確認（{"logged_in": true/false}）
-uv run kulms import-cookies < cookies.json   # ブラウザの KULMS Cookie を取り込む（拡張機能から使用）
-uv run kulms sites                           # 受講サイト一覧（ID・タイトル）
-uv run kulms sync                            # 全サイトの資料を ~/授業資料 へ同期
-uv run kulms sync -s 線形代数                # タイトル部分一致またはサイト ID で絞り込み（複数可）
-uv run kulms sync -n                         # dry-run（ダウンロード対象のみ表示）
-uv run kulms sync -d ./out                   # 保存先を指定
+```sh
+uv run kulms config --init
 ```
 
-`sync` / `sites` はセッション切れ時に自動再ログインを試みます。cron 等での定期実行時は `--no-interactive` を付けるとブラウザを開かず終了コード `2` で終了します。
+`~/.config/kulms-document/config.json` が作成されます（無くても既定値 `~/授業資料` で動作します）。
 
-```cron
-0 * * * * cd /path/to/kulms-document && uv run kulms sync --no-interactive >> ~/kulms-sync.log 2>&1
+**3. ログインして同期する**
+
+```sh
+uv run kulms login
+uv run kulms sync
 ```
 
-終了コード: `0` 成功 / `1` 一部失敗 / `2` 要ログイン
+## 主な機能
 
-## 設定
+- **SSO ログイン＆Cookie 永続化**: Playwright でユーザー自身が SSO（MFA 含む）ログインし、ID/パスワードは保存せず Cookie のみ `~/.config/kulms-document/cookies.json`（権限 `600`）へ保存。ブラウザプロファイル維持により次回以降はヘッドレスで自動ログインします。
+- **安全な差分同期**:
+  - 未取得ファイルのみダウンロード、未更新はスキップ、KULMS 側で削除されたファイルはローカルに保持。
+  - ローカル編集済みファイル（書き込み済み PDF 等）が KULMS 側で更新された場合は `名前.local-日時.pdf` へ退避してから上書き。
+  - URL リンク（`text/url`）は開くと遷移する `.html` として保存。
+- **Study（`study-hub`）との連携**: `~/授業資料/.kulms/sites.json` を通じて **Study** の「授業資料」タブへ開講期・時間割順で自動表示。`kulms login --remote` でスマホやヘッドレス環境からもログインできます。
+- **パスキー環境向けブラウザ拡張機能（`extension/`）**: Chrome / Edge / Firefox 共通の墨（完全白黒・ライト/ダーク対応）拡張機能で、手元のブラウザの KULMS セッションを **Study** へ安全に送信します（`lms.gakusei.kyoto-u.ac.jp` の Cookie のみ読み取り、受信側でログイン有効性を検証、`addons-linter` 警告 0 件）。
 
-`uv run kulms config --init` で `~/.config/kulms-document/config.json` を作成します（無くても既定値で動作します）。設定ディレクトリは環境変数 `KULMS_CONFIG_DIR` で変更できます。
+## コマンド・設定
 
-| キー | 既定値 | 説明 |
+### コマンド一覧
+
+| 用途 | コマンド |
+|---|---|
+| ブラウザでログイン（初回・セッション切れ時） | `uv run kulms login` |
+| サーバー経由のリモートログイン（Study から呼び出し） | `uv run kulms login --remote` |
+| 保存済みログインの有効確認 | `uv run kulms status` |
+| Cookie の取り込み（拡張機能から使用） | `uv run kulms import-cookies < cookies.json` |
+| 受講サイト一覧表示 | `uv run kulms sites` |
+| 全サイトの資料を同期 | `uv run kulms sync` |
+| サイト名／ID で絞り込んで同期・dry-run・保存先指定 | `uv run kulms sync -s 線形代数 [-n] [-d ./out]` |
+| cron 等の非対話同期（要ログイン時は終了コード `2`） | `uv run kulms sync --no-interactive` |
+| 設定ファイル初期化 | `uv run kulms config --init` |
+| ブラウザ拡張機能 zip 生成（Chrome / Edge / Firefox 共通） | `uv run kulms extension-zip -o dist/kulms-login-extension.zip` |
+
+> 終了コード: `0` 成功 / `1` 一部失敗 / `2` 要ログイン
+
+### 環境変数・設定
+
+設定ディレクトリは環境変数 `KULMS_CONFIG_DIR`（既定 `~/.config/kulms-document`）で変更できます。
+
+| 設定キー（`config.json`） | 既定値 | 説明 |
 |---|---|---|
-| `output_dir` | `~/授業資料` | 保存先 |
-| `exclude_sites` | `[]` | 同期しないサイト（ID またはタイトルの部分一致） |
+| `output_dir` | `~/授業資料` | 授業資料の保存先（Study もこの値を参照） |
+| `exclude_sites` | `[]` | 同期しないサイト（ID またはタイトル部分一致） |
 | `user_id` | `""` | ログイン画面へ自動入力する ECS-ID / SPS-ID |
-| `browser_channel` | `""` | `"chrome"` を指定するとシステムの Google Chrome を使用 |
+| `browser_channel` | `""` | `"chrome"` 指定でシステムの Google Chrome を使用 |
 | `domain` | `https://lms.gakusei.kyoto-u.ac.jp` | KULMS の URL |
 
-## Study（学習管理アプリ）との連携
+### 構成
 
-`~/dev/core/study-hub` の **Study**（`http://localhost:4173`）の「授業資料」タブから、保存した資料を開講期 → 時間割順の授業 → フォルダ階層で閲覧できます。
+| パス | 役割 |
+|---|---|
+| `kulms/` | CLI 本体（ログイン・Sakai `/direct` API 取得・差分同期・拡張機能 zip 生成） |
+| `extension/` | パスキーログイン送信 ブラウザ拡張機能（`manifest.json`・`popup.html`・`popup.js`） |
+| `dist/kulms-login-extension.zip` | 配布用ビルド成果物（Chrome / Edge 用 `.zip`、Study からは同内容を Firefox 用 `.xpi` でも配布） |
+| `~/授業資料/.kulms/` | `manifest.json`（同期状態）・`sites.json`（サイト名と開講期情報） |
 
-- **リモートログイン**: 「授業資料」上部の「ログイン」から `kulms login --remote` を起動し、ヘッドレス環境やスマートフォンからも KU 認証フォームを中継してログインできます。
-- Study は `~/.config/kulms-document/config.json` の `output_dir` を読むため、保存先を変更しても追加設定は不要です。
+## 運用・テスト
 
-## パスキーログイン用ブラウザ拡張機能
+- **定期同期（cron 例）**:
 
-パスキーは端末ローカルのブラウザと生体認証の間で完結するため、`kulms login --remote`（サーバー側ブラウザ）では利用できません。普段のブラウザで KULMS へパスキーログインし、拡張機能「KULMS ログイン送信」（`extension/`、墨・完全白黒のライト/ダーク対応 UI）でセッションを Study へ送信します。
+```cron
+0 * * * * cd ~/dev/core/kulms-document && uv run kulms sync --no-interactive >> ~/kulms-sync.log 2>&1
+```
 
-1. **配布物の生成・読み込み**:
-   - `uv run kulms extension-zip -o dist/kulms-login-extension.zip` で Chrome / Edge / Firefox 共通のパッケージ（`manifest.json` 最上位配置）を作成します。Study の「パスキーでログインする場合」から `.zip`（Chrome・Edge 用）および同内容の `.xpi`（Firefox 用）をダウンロードできます。
-   - **Chrome / Edge**: zip を展開し、拡張機能管理画面でデベロッパーモードを有効にして「パッケージ化されていない拡張機能を読み込む」で展開フォルダ（または `extension/`）を選択します。
-   - **Firefox（140 以降）**: `.xpi` を展開せずに `about:debugging` →「一時的なアドオンを読み込む」で読み込むか、addons.mozilla.org へ unlisted 署名して利用します（通常版 Firefox の一時アドオンは再起動で解除されます。Developer Edition / Nightly では `xpinstall.signatures.required=false` で常駐可能）。`addons-linter` エラー・警告 0 件を確認済みです。
-2. ブラウザで KULMS にパスキーでログインします。
-3. 拡張機能ポップアップを開き、Study の URL を確認して「ログインを学習管理に送る」を押します。
+- **ブラウザ拡張機能の導入**:
+  - **Chrome / Edge**: `dist/kulms-login-extension.zip` を展開し、拡張機能管理のデベロッパーモードから「パッケージ化されていない拡張機能を読み込む」で選択します。
+  - **Firefox（140 以降）**: Study の「パスキーでログインする場合」から `.xpi` を展開せずに読み込みます（`about:debugging` →「一時的なアドオンを読み込む」、常駐は addons.mozilla.org の unlisted 署名または Developer Edition で `xpinstall.signatures.required=false`）。ブラウザで KULMS からログアウトすると共有セッションも失効するため再送信してください。
+- **テスト**:
 
-拡張機能が参照するのは `lms.gakusei.kyoto-u.ac.jp` の Cookie のみで、受信側の `kulms import-cookies` でも KULMS ドメインの Cookie だけを残してログイン有効性を検証します。ブラウザ側で KULMS からログアウトすると共有セッションも失効するため、その場合は再送信してください。
-
-## 開発・テスト
-
-```bash
+```sh
 uv run pytest
 ```
 
-## 注意
-
-- 授業資料の著作権は各教員等に帰属します。個人の学習目的の範囲で利用し、再配布しないでください。
-- `cookies.json` はログインセッションそのものです。他人と共有しないでください。
+> **注意**: 授業資料の著作権は各教員等に帰属します。個人の学習目的の範囲で利用し、再配布しないでください。`cookies.json` はログインセッションそのもののため他人と共有しないでください。
